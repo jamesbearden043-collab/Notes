@@ -55,6 +55,11 @@ dialog div{display:flex;justify-content:space-between}
 .due{font-size:13px;color:var(--mute);margin-top:2px}
 dialog input[type=datetime-local]{display:block;width:100%;min-width:0;min-height:38px;font:inherit;margin:4px 0;padding:6px 12px;border-radius:10px;background:var(--bg);color:var(--fg);border:1px solid var(--mute);-webkit-appearance:none}
 #cal button{display:block;width:100%;padding:10px}
+#folders button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.meta{text-align:right}
+.meta button{margin-left:4px}
+#fmenu button{display:block;width:100%;padding:10px}
+#fmenu button[hidden]{display:none}
 .empty{text-align:center;color:var(--mute);margin-top:40px}
 form{display:flex;gap:8px;align-items:flex-end;background:var(--bar);padding:8px 12px calc(env(safe-area-inset-bottom) + 8px)}
 textarea{flex:1;font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--mute);border-radius:18px;padding:7px 14px;resize:none;max-height:120px}
@@ -80,6 +85,7 @@ textarea{flex:1;font:inherit;background:var(--bg);color:var(--fg);border:1px sol
 <p>Text size</p><select id="size" aria-label="Text size"><option value="15px">Small</option><option value="17px">Normal</option><option value="20px">Large</option><option value="24px">Extra large</option></select>
 <div><span></span><button id="lookdone"><b>Done</b></button></div></dialog>
 <dialog id="cal"><button id="apple">Apple Calendar</button><button id="google">Google Calendar</button><button id="calclose">Cancel</button></dialog>
+<dialog id="fmenu"><p id="fname" style="text-align:center"></p><button id="fleft">◀ Move left</button><button id="fright">Move right ▶</button><button id="frename">Rename</button><button id="fdelete" style="color:#ff3b30">Delete folder</button><button id="fclose">Cancel</button></dialog>
 <dialog id="editor"><textarea id="etext" rows="5" aria-label="Note"></textarea><select id="efolder" aria-label="Folder"></select>
 <label>Due date (optional)<input type="datetime-local" id="edue"></label><button type="button" id="nodue">Clear date</button>
 <div><button id="cancel">Cancel</button><button id="esave"><b>Save</b></button></div></dialog>
@@ -130,11 +136,32 @@ function saveFolders(next){
   try{localStorage.setItem(KEY+'-folders',JSON.stringify(next));folders=next;return true}
   catch(e){alert('Could not save the folder.');return false}
 }
+let openedAt=0;
+function openMenu(){
+  const i=folders.indexOf(current),fixed=current==='General';
+  openedAt=Date.now();
+  $('fname').textContent=current;
+  $('fleft').hidden=i<1;$('fright').hidden=i>=folders.length-1;
+  $('frename').hidden=$('fdelete').hidden=fixed;
+  $('fmenu').showModal();
+}
+function menuAction(fn){return()=>{if(Date.now()-openedAt<350)return;$('fmenu').close();fn()}}
+function moveFolder(step){
+  const next=[...folders],i=next.indexOf(current),j=i+step;
+  [next[i],next[j]]=[next[j],next[i]];
+  if(saveFolders(next)){render();$('folders').children[j].scrollIntoView({block:'nearest',inline:'nearest'})}
+}
 function renderFolders(){
   const nav=$('folders');nav.textContent='';
   folders.forEach(f=>{
     const t=document.createElement('button');t.textContent=f;t.className=f===current?'on':'';
-    t.onclick=()=>{current=f;render()};nav.append(t);
+    let hold,held=false,x=0,y=0;
+    const stop=()=>clearTimeout(hold);
+    t.onpointerdown=e=>{held=false;x=e.clientX;y=e.clientY;stop();hold=setTimeout(()=>{held=true;current=f;render();openMenu()},500)};
+    t.onpointermove=e=>{if(Math.hypot(e.clientX-x,e.clientY-y)>10)stop()};
+    t.onpointerup=t.onpointercancel=t.onpointerleave=stop;
+    t.oncontextmenu=e=>e.preventDefault();
+    t.onclick=()=>{if(held)return;current=f;render()};nav.append(t);
   });
   const add=document.createElement('button');add.textContent='+ Folder';
   add.onclick=()=>{
@@ -180,39 +207,6 @@ function render(){
   renderFolders();
   const list=$('list');list.textContent='';
   const q=$('search').value.trim().toLowerCase();
-  if(current!=='General'&&!q){
-    const r=document.createElement('button');r.id='remove';r.textContent='Delete this folder';
-    r.onclick=()=>{
-      if(!confirm('Delete folder "'+current+'"? Its notes move to General.'))return;
-      if(save(notes.map(n=>folderOf(n)===current?{...n,folder:'General'}:n))&&saveFolders(folders.filter(f=>f!==current))){current='General';render()}
-    };
-    const rn=document.createElement('button');rn.id='rename';rn.textContent='Rename folder';
-    rn.onclick=()=>{
-      const old=current,name=(prompt('New folder name',old)||'').trim();
-      if(!name||name===old)return;
-      if(folders.some(f=>f!==old&&f.toLowerCase()===name.toLowerCase()))return alert('That folder already exists.');
-      const next=folders.map(f=>f===old?name:f);
-      if(!saveFolders([...folders,name]))return;
-      if(save(notes.map(n=>folderOf(n)===old?{...n,folder:name}:n))){current=name;saveFolders(next)}
-      render();
-    };
-    const bar=document.createElement('div');bar.className='line';bar.style.justifyContent='center';
-    r.style.margin=rn.style.margin='0 8px 12px';rn.style.fontSize='14px';bar.append(rn,r);list.append(bar);
-  }
-  if(!q&&folders.length>1){
-    const order=document.createElement('div');order.className='line';order.style.cssText='justify-content:center;margin-bottom:12px;font-size:14px';
-    [['◀ Move folder left',-1],['Move folder right ▶',1]].forEach(([label,step])=>{
-      const i=folders.indexOf(current),j=i+step;
-      if(j<0||j>=folders.length)return;
-      const mv=document.createElement('button');mv.textContent=label;mv.style.margin='0 8px';
-      mv.onclick=()=>{
-        const next=[...folders];[next[i],next[j]]=[next[j],next[i]];
-        if(saveFolders(next)){render();$('folders').children[j].scrollIntoView({block:'nearest',inline:'nearest'})}
-      };
-      order.append(mv);
-    });
-    list.append(order);
-  }
   const shown=notes.map((n,i)=>[n,i]).filter(([n])=>q?n.text.toLowerCase().includes(q):folderOf(n)===current).sort((a,b)=>!!b[0].pinned-!!a[0].pinned);
   if(!shown.length){const p=document.createElement('p');p.className='empty';p.textContent=q?'No matches.':'No notes yet.';list.append(p);return}
   shown.forEach(([n,i])=>{
@@ -251,6 +245,22 @@ function render(){
   justSent=false;added=ticked=null;
 }
 $('search').oninput=render;
+$('fclose').onclick=menuAction(()=>{});
+$('fleft').onclick=menuAction(()=>moveFolder(-1));
+$('fright').onclick=menuAction(()=>moveFolder(1));
+$('frename').onclick=menuAction(()=>{
+  const old=current,name=(prompt('New folder name',old)||'').trim();
+  if(!name||name===old)return;
+  if(folders.some(f=>f!==old&&f.toLowerCase()===name.toLowerCase()))return alert('That folder already exists.');
+  const next=folders.map(f=>f===old?name:f);
+  if(!saveFolders([...folders,name]))return;
+  if(save(notes.map(n=>folderOf(n)===old?{...n,folder:name}:n))){current=name;saveFolders(next)}
+  render();
+});
+$('fdelete').onclick=menuAction(()=>{
+  if(!confirm('Delete folder "'+current+'"? Its notes move to General.'))return;
+  if(save(notes.map(n=>folderOf(n)===current?{...n,folder:'General'}:n))&&saveFolders(folders.filter(f=>f!==current))){current='General';render()}
+});
 $('cancel').onclick=()=>$('editor').close();
 $('esave').onclick=()=>{
   const text=$('etext').value.trim();
