@@ -1,4 +1,4 @@
-const CACHE='textnotes-v2';
+const CACHE='textnotes-v3';
 const FILES=['./','index.html','manifest.json','icon.png'];
 self.addEventListener('install',e=>{
   self.skipWaiting();

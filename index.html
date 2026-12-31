@@ -25,6 +25,15 @@ button{font:inherit;border:0;background:none;color:#007aff;cursor:pointer}
 #folders button{white-space:nowrap;border-radius:16px;padding:5px 14px;background:var(--bg)}
 #folders button.on{background:#007aff;color:#fff}
 #remove{display:block;margin:0 auto 12px;font-size:14px;color:#ff3b30}
+#search{font:inherit;margin:0 12px 8px;padding:7px 14px;border-radius:12px;border:0;background:var(--bg);color:var(--fg)}
+#top{background:var(--bar);display:flex;flex-direction:column;flex:none}
+.line{display:flex;align-items:center;justify-content:flex-end;gap:8px;width:100%}
+.check{width:28px;height:28px;flex:none;border-radius:50%;border:2px solid var(--mute);color:#fff;font-size:16px}
+.done .check{background:#34c759;border-color:#34c759}
+.done .bubble{opacity:.5;text-decoration:line-through}
+dialog{margin:auto;width:92%;max-width:420px;border:0;border-radius:16px;padding:16px;background:var(--bar);color:var(--fg)}
+dialog textarea,dialog select{display:block;width:100%;font:inherit;margin-bottom:10px;padding:8px 12px;border-radius:10px;max-height:40vh;background:var(--bg);color:var(--fg);border:1px solid var(--mute)}
+dialog div{display:flex;justify-content:space-between}
 .empty{text-align:center;color:var(--mute);margin-top:40px}
 form{display:flex;gap:8px;align-items:flex-end;background:var(--bar);padding:8px 12px calc(env(safe-area-inset-bottom) + 8px)}
 textarea{flex:1;font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--mute);border-radius:18px;padding:7px 14px;resize:none;max-height:120px}
@@ -32,13 +41,17 @@ textarea{flex:1;font:inherit;background:var(--bg);color:var(--fg);border:1px sol
 </style>
 </head>
 <body>
-<header><strong>Text Notes</strong><button id="backup">Back up</button></header>
-<nav id="folders"></nav>
+<header><strong>Text Notes</strong><span><button id="restore">Restore</button> &nbsp; <button id="backup">Back up</button></span></header>
+<div id="top"><input id="search" type="search" placeholder="Search all notes">
+<nav id="folders"></nav></div>
 <div id="list"></div>
 <form id="form">
 <textarea id="box" rows="1" placeholder="Text yourself a note"></textarea>
 <button id="send" aria-label="Send">&#8593;</button>
 </form>
+<input id="file" type="file" accept=".txt,.json" hidden>
+<dialog id="editor"><textarea id="etext" rows="5" aria-label="Note"></textarea><select id="efolder" aria-label="Folder"></select>
+<div><button id="cancel">Cancel</button><button id="esave"><b>Save</b></button></div></dialog>
 <script>
 const KEY='textnotes', $=id=>document.getElementById(id);
 let notes=[];
@@ -71,10 +84,18 @@ function renderFolders(){
   };
   nav.append(add);
 }
+let editing=null;
+function openEditor(n){
+  editing=n;$('etext').value=n.text;
+  $('efolder').replaceChildren(...folders.map(f=>new Option(f,f,false,f===folderOf(n))));
+  $('editor').showModal();
+}
+const change=(n,part)=>save(notes.map(x=>x===n?{...x,...part}:x));
 function render(){
   renderFolders();
   const list=$('list');list.textContent='';
-  if(current!=='General'){
+  const q=$('search').value.trim().toLowerCase();
+  if(current!=='General'&&!q){
     const r=document.createElement('button');r.id='remove';r.textContent='Delete this folder';
     r.onclick=()=>{
       if(!confirm('Delete folder "'+current+'"? Its notes move to General.'))return;
@@ -82,33 +103,56 @@ function render(){
     };
     list.append(r);
   }
-  const shown=notes.map((n,i)=>[n,i]).filter(([n])=>folderOf(n)===current);
-  if(!shown.length){const p=document.createElement('p');p.className='empty';p.textContent='No notes yet.';list.append(p);return}
+  const shown=notes.map((n,i)=>[n,i]).filter(([n])=>q?n.text.toLowerCase().includes(q):folderOf(n)===current);
+  if(!shown.length){const p=document.createElement('p');p.className='empty';p.textContent=q?'No matches.':'No notes yet.';list.append(p);return}
   shown.forEach(([n,i])=>{
-    const row=document.createElement('div');row.className='note';
+    const row=document.createElement('div');row.className='note'+(n.done?' done':'');
     const b=document.createElement('div');b.className='bubble';b.textContent=n.text;
-    const m=document.createElement('div');m.className='meta';m.textContent=when(n.time);
+    const m=document.createElement('div');m.className='meta';m.textContent=when(n.time)+(q?' · '+folderOf(n):'');
+    const ed=document.createElement('button');ed.textContent='Edit / Move';ed.onclick=()=>openEditor(n);
+    const line=document.createElement('div');line.className='line';
+    const c=document.createElement('button');c.className='check';c.textContent=n.done?'✓':'';c.setAttribute('aria-label','Cross off');
+    c.onclick=()=>{if(change(n,{done:!n.done}))render()};line.append(c,b);
     const d=document.createElement('button');d.textContent='Delete';
     d.onclick=()=>{if(confirm('Delete this note?')&&save(notes.filter((_,j)=>j!==i)))render()};
-    m.append(d);row.append(b,m);list.append(row);
+    m.append(ed,d);row.append(line,m);list.append(row);
   });
   list.scrollTop=list.scrollHeight;
 }
+$('search').oninput=render;
+$('cancel').onclick=()=>$('editor').close();
+$('esave').onclick=()=>{
+  const text=$('etext').value.trim();
+  if(text&&change(editing,{text,folder:$('efolder').value})){$('editor').close();render()}
+};
 const box=$('box');
 box.oninput=()=>{box.style.height='auto';box.style.height=box.scrollHeight+2+'px'};
 $('send').onpointerdown=e=>e.preventDefault();
 $('form').onsubmit=e=>{
   e.preventDefault();
   const text=box.value.trim();
-  if(text&&save([...notes,{text,time:Date.now(),folder:current}])){box.value='';box.style.height='auto';render()}
+  if(text&&save([...notes,{text,time:Date.now(),folder:current}])){box.value='';$('search').value='';box.style.height='auto';render()}
 };
 $('backup').onclick=async()=>{
-  if(!notes.length)return alert('Nothing to back up yet.');
-  const text=folders.map(f=>[f,notes.filter(n=>folderOf(n)===f)]).filter(x=>x[1].length).map(([f,l])=>'== '+f+' ==\n'+l.map(n=>when(n.time)+'\n'+n.text).join('\n\n')).join('\n\n');
+  const data=JSON.stringify({folders,notes},null,1);
+  const file=new File([data],'textnotes-backup-'+new Date().toISOString().slice(0,10)+'.txt',{type:'text/plain'});
   try{
-    if(navigator.share)await navigator.share({text});
-    else{await navigator.clipboard.writeText(text);alert('Copied.')}
+    if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file]});
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click()}
   }catch(e){}
+};
+$('restore').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  try{
+    const data=JSON.parse(await $('file').files[0].text());
+    const good=data.notes.filter(n=>n&&typeof n.text==='string'&&typeof n.time==='number');
+    const have=new Set(notes.map(n=>n.time));
+    const added=good.filter(n=>!have.has(n.time));
+    const all=[...folders];
+    [...(data.folders||[]),...added.map(folderOf)].forEach(f=>{if(typeof f==='string'&&!all.includes(f))all.push(f)});
+    if(saveFolders(all)&&save([...notes,...added].sort((a,b)=>a.time-b.time))){render();alert('Restored '+added.length+' notes.')}
+  }catch(e){alert('That file is not a Text Notes backup.')}
+  $('file').value='';
 };
 if(window.visualViewport)visualViewport.onresize=()=>{
   document.body.style.bottom='auto';
