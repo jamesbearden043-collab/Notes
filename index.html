@@ -52,6 +52,9 @@ dialog div{display:flex;justify-content:space-between}
 @media (prefers-reduced-motion:no-preference){
 .note.new .line{animation:pop .35s ease-out;transform-origin:right center}
 .note.ticked .check{animation:bounce .45s ease-out}}
+.due{font-size:13px;color:var(--mute);margin-top:2px}
+dialog input[type=datetime-local]{display:block;width:100%;min-width:0;min-height:38px;font:inherit;margin:4px 0;padding:6px 12px;border-radius:10px;background:var(--bg);color:var(--fg);border:1px solid var(--mute);-webkit-appearance:none}
+#cal button{display:block;width:100%;padding:10px}
 .empty{text-align:center;color:var(--mute);margin-top:40px}
 form{display:flex;gap:8px;align-items:flex-end;background:var(--bar);padding:8px 12px calc(env(safe-area-inset-bottom) + 8px)}
 textarea{flex:1;font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--mute);border-radius:18px;padding:7px 14px;resize:none;max-height:120px}
@@ -76,7 +79,9 @@ textarea{flex:1;font:inherit;background:var(--bg);color:var(--fg);border:1px sol
 <p id="colorlabel">Bubble color</p><select id="color" aria-label="Color"><option value="#007aff">Blue</option><option value="#248a3d">Green</option><option value="#8944ab">Purple</option><option value="#c93400">Orange</option><option value="#d30f45">Red</option><option value="#48484a">Gray</option></select>
 <p>Text size</p><select id="size" aria-label="Text size"><option value="15px">Small</option><option value="17px">Normal</option><option value="20px">Large</option><option value="24px">Extra large</option></select>
 <div><span></span><button id="lookdone"><b>Done</b></button></div></dialog>
+<dialog id="cal"><button id="apple">Apple Calendar</button><button id="google">Google Calendar</button><button id="calclose">Cancel</button></dialog>
 <dialog id="editor"><textarea id="etext" rows="5" aria-label="Note"></textarea><select id="efolder" aria-label="Folder"></select>
+<label>Due date (optional)<input type="datetime-local" id="edue"></label><button type="button" id="nodue">Clear date</button>
 <div><button id="cancel">Cancel</button><button id="esave"><b>Save</b></button></div></dialog>
 <script>
 const KEY='textnotes', $=id=>document.getElementById(id);
@@ -141,9 +146,32 @@ function renderFolders(){
   };
   nav.append(add);
 }
+let calNote=null;
+const stamp=d=>d.toISOString().replace(/[-:]|\.\d{3}/g,'');
+function calInfo(){
+  const start=new Date(calNote.due),text=calNote.text||'Note';
+  return {title:text.split('\n')[0].slice(0,80),text,start:stamp(start),end:stamp(new Date(+start+30*60000))};
+}
+$('nodue').onclick=()=>$('edue').value='';
+$('calclose').onclick=()=>$('cal').close();
+$('google').onclick=()=>{
+  const e=calInfo();$('cal').close();
+  window.open('https://calendar.google.com/calendar/render?'+new URLSearchParams({action:'TEMPLATE',text:e.title,details:e.text,dates:e.start+'/'+e.end}),'_blank','noopener');
+};
+$('apple').onclick=async()=>{
+  const e=calInfo();$('cal').close();
+  const esc=t=>t.replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/([,;])/g,'\\$1');
+  const ics=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Text Notes//EN','BEGIN:VEVENT','UID:'+calNote.time+'@textnotes','DTSTAMP:'+stamp(new Date()),'DTSTART:'+e.start,'DTEND:'+e.end,'SUMMARY:'+esc(e.title),'DESCRIPTION:'+esc(e.text),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Reminder','TRIGGER:PT0M','END:VALARM','END:VEVENT','END:VCALENDAR',''].join('\r\n');
+  const file=new File([ics],'reminder.ics',{type:'text/calendar'});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file]});
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click()}
+  }catch(err){if(err.name!=='AbortError')alert('Could not open the calendar file.')}
+};
 let editing=null,justSent=false,opened=null,added=null,ticked=null;
 function openEditor(n){
   editing=n;$('etext').value=n.text;
+  $('edue').value=n.due||'';
   $('efolder').replaceChildren(...folders.map(f=>new Option(f,f,false,f===folderOf(n))));
   $('editor').showModal();
 }
@@ -170,6 +198,20 @@ function render(){
     };
     const bar=document.createElement('div');bar.className='line';bar.style.justifyContent='center';
     r.style.margin=rn.style.margin='0 8px 12px';rn.style.fontSize='14px';bar.append(rn,r);list.append(bar);
+  }
+  if(!q&&folders.length>1){
+    const order=document.createElement('div');order.className='line';order.style.cssText='justify-content:center;margin-bottom:12px;font-size:14px';
+    [['◀ Move folder left',-1],['Move folder right ▶',1]].forEach(([label,step])=>{
+      const i=folders.indexOf(current),j=i+step;
+      if(j<0||j>=folders.length)return;
+      const mv=document.createElement('button');mv.textContent=label;mv.style.margin='0 8px';
+      mv.onclick=()=>{
+        const next=[...folders];[next[i],next[j]]=[next[j],next[i]];
+        if(saveFolders(next)){render();$('folders').children[j].scrollIntoView({block:'nearest',inline:'nearest'})}
+      };
+      order.append(mv);
+    });
+    list.append(order);
   }
   const shown=notes.map((n,i)=>[n,i]).filter(([n])=>q?n.text.toLowerCase().includes(q):folderOf(n)===current).sort((a,b)=>!!b[0].pinned-!!a[0].pinned);
   if(!shown.length){const p=document.createElement('p');p.className='empty';p.textContent=q?'No matches.':'No notes yet.';list.append(p);return}
@@ -198,7 +240,12 @@ function render(){
       removed=n;$('undo').hidden=false;clearTimeout(timer);
       timer=setTimeout(()=>$('undo').hidden=true,8000);render();
     };
-    m.append(pin,ed,d);row.append(line,m);list.append(row);
+    m.append(pin,ed,d);row.append(line);
+    if(n.due){
+      const du=document.createElement('div');du.className='due';du.textContent='⏰ '+when(new Date(n.due));row.append(du);
+      const cb=document.createElement('button');cb.textContent='Add to Calendar';cb.onclick=()=>{calNote=n;$('cal').showModal()};m.prepend(cb);
+    }
+    row.append(m);list.append(row);
   });
   list.scrollTop=shown.some(([n])=>n.pinned)&&!justSent?0:list.scrollHeight;
   justSent=false;added=ticked=null;
@@ -207,7 +254,7 @@ $('search').oninput=render;
 $('cancel').onclick=()=>$('editor').close();
 $('esave').onclick=()=>{
   const text=$('etext').value.trim();
-  if((text||editing.photo)&&change(editing,{text,folder:$('efolder').value})){$('editor').close();render()}
+  if((text||editing.photo)&&change(editing,{text,folder:$('efolder').value,due:$('edue').value})){$('editor').close();render()}
 };
 const box=$('box');
 box.oninput=()=>{box.style.height='auto';box.style.height=box.scrollHeight+2+'px'};
